@@ -1,7 +1,6 @@
 
 import streamlit as st
 import numpy as np
-import cv2
 import os
 from PIL import Image
 
@@ -10,6 +9,14 @@ st.set_page_config(page_title="Live Hazard Detection System", layout="centered")
 
 st.title("🔥 Fire, Smoke & Normal - Live Detection App")
 st.write("This ultra-lightweight Streamlit app uses a TFLite model to classify webcam frames in real-time.")
+
+# Gracefully try importing cv2
+try:
+    import cv2
+    cv2_available = True
+except ImportError:
+    cv2_available = False
+    st.warning("⚠️ OpenCV (cv2) is not installed correctly. If you are on Streamlit Cloud, please make sure 'opencv-python-headless' is in your requirements.txt, then delete and redeploy your app to clear the build cache.")
 
 # Try importing tflite_runtime first (extremely lightweight), fallback to tensorflow
 try:
@@ -42,67 +49,80 @@ if interpreter is not None:
     input_details = interpreter.get_input_details()
     output_details = interpreter.get_output_details()
 
-    run = st.checkbox('Start Webcam Feed')
-    FRAME_WINDOW = st.image([])
+    # Support uploading an image if webcam isn't available or running
+    uploaded_file = st.file_uploader("Or upload an image for classification", type=["jpg", "jpeg", "png", "jfif"])
     
-    camera = cv2.VideoCapture(0)
-
-    while run:
-        ret, frame = camera.read()
-        if not ret:
-            st.warning("Unable to access the camera feed. Please check your webcam connection.")
-            break
-
-        # Convert frame to RGB and resize for the ResNet model input requirements
-        frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
-        img = Image.fromarray(frame_rgb)
+    if uploaded_file is not None:
+        img = Image.open(uploaded_file)
+        st.image(img, caption="Uploaded Image", use_container_width=True)
+        
+        # Process uploaded image
         img_resized = img.resize((224, 224))
-        
-        # Convert to numpy array and prepare for ResNet50 preprocessing manually
         img_array = np.array(img_resized, dtype=np.float32)
-        
-        # ResNet50 preprocess_input manually to avoid importing massive keras package:
-        # Convert RGB to BGR and zero-center with respect to ImageNet dataset mean
         img_array = img_array[..., ::-1]
         mean = [103.939, 116.779, 123.68]
         img_array[..., 0] -= mean[0]
         img_array[..., 1] -= mean[1]
         img_array[..., 2] -= mean[2]
-        
         img_array = np.expand_dims(img_array, axis=0)
-
-        # Set input tensor
-        interpreter.set_tensor(input_details[0]['index'], img_array)
         
-        # Run inference
+        interpreter.set_tensor(input_details[0]['index'], img_array)
         interpreter.invoke()
-
-        # Get predictions
         predictions = interpreter.get_tensor(output_details[0]['index'])[0]
         class_idx = np.argmax(predictions)
         predicted_label = CLASS_NAMES[class_idx]
         confidence = float(predictions[class_idx]) * 100
+        
+        st.metric(label="Inference Status", value=predicted_label, delta=f"{confidence:.2f}% Confidence")
 
-        # Determine colors
-        if predicted_label == 'Fire':
-            color = (0, 0, 255) # Red
-        elif predicted_label == 'Smoke':
-            color = (0, 165, 255) # Orange
+    if cv2_available:
+        run = st.checkbox('Start Live Webcam Feed')
+        FRAME_WINDOW = st.image([])
+        camera = cv2.VideoCapture(0)
+
+        while run:
+            ret, frame = camera.read()
+            if not ret:
+                st.warning("Unable to access the camera feed. Please check your webcam connection.")
+                break
+
+            frame_rgb = cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)
+            img = Image.fromarray(frame_rgb)
+            img_resized = img.resize((224, 224))
+
+            img_array = np.array(img_resized, dtype=np.float32)
+            img_array = img_array[..., ::-1]
+            mean = [103.939, 116.779, 123.68]
+            img_array[..., 0] -= mean[0]
+            img_array[..., 1] -= mean[1]
+            img_array[..., 2] -= mean[2]
+            img_array = np.expand_dims(img_array, axis=0)
+
+            interpreter.set_tensor(input_details[0]['index'], img_array)
+            interpreter.invoke()
+
+            predictions = interpreter.get_tensor(output_details[0]['index'])[0]
+            class_idx = np.argmax(predictions)
+            predicted_label = CLASS_NAMES[class_idx]
+            confidence = float(predictions[class_idx]) * 100
+
+            if predicted_label == 'Fire':
+                color = (0, 0, 255)
+            elif predicted_label == 'Smoke':
+                color = (0, 165, 255)
+            else:
+                color = (0, 255, 0)
+
+            cv2.putText(
+                frame_rgb,
+                f"{predicted_label}: {confidence:.2f}%",
+                (10, 50),
+                cv2.FONT_HERSHEY_SIMPLEX,
+                1,
+                color,
+                2,
+                cv2.LINE_AA
+            )
+            FRAME_WINDOW.image(frame_rgb)
         else:
-            color = (0, 255, 0) # Green
-
-        cv2.putText(
-            frame_rgb, 
-            f"{predicted_label}: {confidence:.2f}%", 
-            (10, 50), 
-            cv2.FONT_HERSHEY_SIMPLEX, 
-            1, 
-            color, 
-            2, 
-            cv2.LINE_AA
-        )
-
-        FRAME_WINDOW.image(frame_rgb)
-    else:
-        st.write('Webcam feed stopped.')
-        camera.release()
+            camera.release()
