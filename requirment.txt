@@ -1,5 +1,5 @@
 streamlit
-tensorflow
-opencv-pythonopencv-python==4.10.0.84
+tflite-runtime
+opencv-python-headless
 pillow
-numpy==1.26.4
+numpy
