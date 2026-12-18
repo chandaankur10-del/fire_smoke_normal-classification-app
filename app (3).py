@@ -1,6 +1,7 @@
 import streamlit as st
 import numpy as np
 import os
+import sys
 from PIL import Image
 
 # Set page title and layout
@@ -17,23 +18,51 @@ except ImportError:
     cv2_available = False
     st.warning("⚠️ OpenCV (cv2) is not fully loaded. If you are on Streamlit Cloud, please make sure 'opencv-python-headless' is listed in your requirements.txt, then delete and redeploy your app to force a clean build.")
 
-# Extremely robust TFLite Interpreter importing system
+# Ultra-robust, absolute fallback TFLite Interpreter resolver
 Interpreter = None
+import_errors = []
+
+# 1. Try standard tflite-runtime submodule
 try:
     import tflite_runtime.interpreter as tflite
     Interpreter = tflite.Interpreter
-except ImportError:
+except Exception as e:
+    import_errors.append(f"tflite_runtime.interpreter fallback failed: {str(e)}")
+
+# 2. Try raw tflite_runtime base module wrapper
+if Interpreter is None:
     try:
-        from tensorflow.lite.python.interpreter import Interpreter
-    except ImportError:
-        try:
-            from tensorflow.lite import Interpreter
-        except ImportError:
-            try:
-                import tensorflow as tf
-                Interpreter = tf.lite.Interpreter
-            except ImportError:
-                st.error("Could not import any TFLite Interpreter runtime. Please add 'tflite-runtime' to your requirements.txt and redeploy your app.")
+        import tflite_runtime
+        if hasattr(tflite_runtime, 'Interpreter'):
+            Interpreter = tflite_runtime.Interpreter
+        elif hasattr(tflite_runtime, 'interpreter') and hasattr(tflite_runtime.interpreter, 'Interpreter'):
+            Interpreter = tflite_runtime.interpreter.Interpreter
+    except Exception as e:
+        import_errors.append(f"tflite_runtime (base) fallback failed: {str(e)}")
+
+# 3. Try standard tensorflow.lite submodule
+if Interpreter is None:
+    try:
+        from tensorflow.lite import Interpreter as tf_interpreter
+        Interpreter = tf_interpreter
+    except Exception as e:
+        import_errors.append(f"tensorflow.lite fallback failed: {str(e)}")
+
+# 4. Try legacy tensorflow.lite.python wrapper
+if Interpreter is None:
+    try:
+        from tensorflow.lite.python.interpreter import Interpreter as legacy_interpreter
+        Interpreter = legacy_interpreter
+    except Exception as e:
+        import_errors.append(f"tensorflow.lite.python fallback failed: {str(e)}")
+
+# 5. Try full fallback to raw tensorflow
+if Interpreter is None:
+    try:
+        import tensorflow as tf
+        Interpreter = tf.lite.Interpreter
+    except Exception as e:
+        import_errors.append(f"tensorflow fallback failed: {str(e)}")
 
 # Configure model path
 MODEL_PATH = 'model_lite.tflite'
@@ -45,11 +74,22 @@ def load_tflite_model(path):
         st.error(f"Model file not found at: {path}. Please upload 'model_lite.tflite' to your GitHub repo root.")
         return None
     if Interpreter is None:
-        st.error("TFLite Interpreter is not available in the current environment runtime.")
+        st.error("❌ Could not initialize TFLite Interpreter runtime.")
+        # Print diagnostic logging directly to Streamlit screen to find out what went wrong
+        with st.expander("🔍 View System & Import Diagnostics"):
+            st.write(f"**Python Version:** {sys.version}")
+            st.write("**Attempted Import Log:**")
+            for err in import_errors:
+                st.code(err)
+            st.write("💡 *Tip: If you see symbol errors above, try replacing 'tflite-runtime' with 'tensorflow-cpu' in your requirements.txt.*")
         return None
-    interpreter = Interpreter(model_path=path)
-    interpreter.allocate_tensors()
-    return interpreter
+    try:
+        interpreter = Interpreter(model_path=path)
+        interpreter.allocate_tensors()
+        return interpreter
+    except Exception as e:
+        st.error(f"Failed to allocate TFLite model: {e}")
+        return None
 
 interpreter = load_tflite_model(MODEL_PATH)
 
