@@ -1,4 +1,3 @@
-
 import streamlit as st
 import numpy as np
 import os
@@ -10,13 +9,13 @@ st.set_page_config(page_title="Live Hazard Detection System", layout="centered")
 st.title("🔥 Fire, Smoke & Normal - Live Detection App")
 st.write("This ultra-lightweight Streamlit app uses a TFLite model to classify webcam frames in real-time.")
 
-# Gracefully try importing cv2
+# Gracefully try importing cv2 with robust fallback
 try:
     import cv2
     cv2_available = True
 except ImportError:
     cv2_available = False
-    st.warning("⚠️ OpenCV (cv2) is not installed correctly. If you are on Streamlit Cloud, please make sure 'opencv-python-headless' is in your requirements.txt, then delete and redeploy your app to clear the build cache.")
+    st.warning("⚠️ OpenCV (cv2) is not fully loaded. If you are on Streamlit Cloud, please make sure 'opencv-python-headless' is listed in your requirements.txt, then delete and redeploy your app to force a clean build.")
 
 # Extremely robust TFLite Interpreter importing system
 Interpreter = None
@@ -34,7 +33,7 @@ except ImportError:
                 import tensorflow as tf
                 Interpreter = tf.lite.Interpreter
             except ImportError:
-                st.error("Could not import any TFLite Interpreter runtime. Please add 'tflite-runtime' to requirements.txt.")
+                st.error("Could not import any TFLite Interpreter runtime. Please add 'tflite-runtime' to your requirements.txt and redeploy your app.")
 
 # Configure model path
 MODEL_PATH = 'model_lite.tflite'
@@ -43,10 +42,10 @@ CLASS_NAMES = ['Fire', 'Normal', 'Smoke']
 @st.cache_resource
 def load_tflite_model(path):
     if not os.path.exists(path):
-        st.error(f"Model file not found at: {path}. Please upload 'model_lite.tflite' to your GitHub repo.")
+        st.error(f"Model file not found at: {path}. Please upload 'model_lite.tflite' to your GitHub repo root.")
         return None
     if Interpreter is None:
-        st.error("Interpreter is not available.")
+        st.error("TFLite Interpreter is not available in the current environment runtime.")
         return None
     interpreter = Interpreter(model_path=path)
     interpreter.allocate_tensors()
