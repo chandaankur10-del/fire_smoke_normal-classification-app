@@ -18,14 +18,23 @@ except ImportError:
     cv2_available = False
     st.warning("⚠️ OpenCV (cv2) is not installed correctly. If you are on Streamlit Cloud, please make sure 'opencv-python-headless' is in your requirements.txt, then delete and redeploy your app to clear the build cache.")
 
-# Try importing tflite_runtime first (extremely lightweight), fallback to tensorflow
+# Extremely robust TFLite Interpreter importing system
+Interpreter = None
 try:
     import tflite_runtime.interpreter as tflite
+    Interpreter = tflite.Interpreter
 except ImportError:
     try:
-        from tensorflow import lite as tflite
+        from tensorflow.lite.python.interpreter import Interpreter
     except ImportError:
-        st.error("Could not import TFLite runtime. Please ensure tflite-runtime or tensorflow is installed.")
+        try:
+            from tensorflow.lite import Interpreter
+        except ImportError:
+            try:
+                import tensorflow as tf
+                Interpreter = tf.lite.Interpreter
+            except ImportError:
+                st.error("Could not import any TFLite Interpreter runtime. Please add 'tflite-runtime' to requirements.txt.")
 
 # Configure model path
 MODEL_PATH = 'model_lite.tflite'
@@ -36,7 +45,10 @@ def load_tflite_model(path):
     if not os.path.exists(path):
         st.error(f"Model file not found at: {path}. Please upload 'model_lite.tflite' to your GitHub repo.")
         return None
-    interpreter = tflite.Interpreter(model_path=path)
+    if Interpreter is None:
+        st.error("Interpreter is not available.")
+        return None
+    interpreter = Interpreter(model_path=path)
     interpreter.allocate_tensors()
     return interpreter
 
@@ -51,11 +63,11 @@ if interpreter is not None:
 
     # Support uploading an image if webcam isn't available or running
     uploaded_file = st.file_uploader("Or upload an image for classification", type=["jpg", "jpeg", "png", "jfif"])
-    
+
     if uploaded_file is not None:
         img = Image.open(uploaded_file)
         st.image(img, caption="Uploaded Image", use_container_width=True)
-        
+
         # Process uploaded image
         img_resized = img.resize((224, 224))
         img_array = np.array(img_resized, dtype=np.float32)
@@ -65,14 +77,14 @@ if interpreter is not None:
         img_array[..., 1] -= mean[1]
         img_array[..., 2] -= mean[2]
         img_array = np.expand_dims(img_array, axis=0)
-        
+
         interpreter.set_tensor(input_details[0]['index'], img_array)
         interpreter.invoke()
         predictions = interpreter.get_tensor(output_details[0]['index'])[0]
         class_idx = np.argmax(predictions)
         predicted_label = CLASS_NAMES[class_idx]
         confidence = float(predictions[class_idx]) * 100
-        
+
         st.metric(label="Inference Status", value=predicted_label, delta=f"{confidence:.2f}% Confidence")
 
     if cv2_available:
